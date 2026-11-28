@@ -39,12 +39,16 @@ export function getSocket(): Socket | null {
 }
 
 
- export function emitCodeChange(roomId:string ,code:string){
-   const socket= getSocket( ) 
-   if(socket &&socket.connected ){
-   socket.emit('code-change' , {roomId,  code,})
-   }
- }
+export function emitCodeChange(
+  roomId: string,
+  code: string,
+  cursor?: { lineNumber: number; column: number; userId: string; name: string; color: string }
+) {
+  const socket = getSocket()
+  if (socket && socket.connected) {
+    socket.emit('code-change', { roomId, code, cursor })
+  }
+}
 
 
  export  function emitLanguageChange(roomId:string,language:string  ){
@@ -70,3 +74,19 @@ export function getSocket(): Socket | null {
      socket.emit('user-typing' , {roomId,userId ,isTyping } )
    } 
  }
+
+export function emitCursorChange(
+  roomId: string,
+  payload: {
+    userId: string
+    name: string
+    color: string
+    lineNumber: number
+    column: number
+  }
+) {
+  const socket = getSocket()
+  if (socket && socket.connected) {
+    socket.emit('cursor-change', { roomId, ...payload })
+  }
+}

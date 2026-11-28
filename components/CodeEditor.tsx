@@ -4,11 +4,18 @@ import { useEffect, useRef, useCallback } from "react"
 import Editor from "@monaco-editor/react"
 import { useStore } from "@/store/use-store"
 import { DEFAULT_CODE_SAMPLES } from "@/lib/constants"
-import { emitCodeChange, emitUserTyping, initializeSocket } from "@/lib/socket"
+import {
+  emitCodeChange,
+  emitCursorChange,
+  emitUserTyping,
+  initializeSocket,
+} from "@/lib/socket"
+import { RemoteCursorManager } from "@/lib/remote-cursors"
 import { useToast } from "@/components/toast"
 
 const EMIT_DEBOUNCE_MS = 80
 const TYPING_CLEAR_MS = 180
+const CURSOR_THROTTLE_MS = 40
 
 function restoreCursor(editor: any, position: any, selection: any) {
   const model = editor.getModel()
@@ -56,6 +63,7 @@ export function CodeEditor() {
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const emitDebounceRef = useRef<NodeJS.Timeout | null>(null)
   const typingClearRef = useRef<NodeJS.Timeout | null>(null)
+  const cursorThrottleRef = useRef<NodeJS.Timeout | null>(null)
   const socketRef = useRef<any>(null)
   const isUserTypingRef = useRef(false)
   const isApplyingRemoteRef = useRef(false)
@@ -64,6 +72,7 @@ export function CodeEditor() {
   const userRef = useRef(user)
   const currentRoomRef = useRef(currentRoom)
   const addToastRef = useRef(addToast)
+  const remoteCursorsRef = useRef(new RemoteCursorManager())
 
   userRef.current = user
   currentRoomRef.current = currentRoom
@@ -71,6 +80,45 @@ export function CodeEditor() {
 
   const roomId = currentRoom?.id ?? null
   const userId = user?.id ?? null
+
+  const getCursorPayload = useCallback(() => {
+    const latestUser = userRef.current
+    const pos = editorRef.current?.getPosition?.()
+    if (!latestUser || !pos) return null
+    return {
+      userId: latestUser.id,
+      name: latestUser.name,
+      color: latestUser.color,
+      lineNumber: pos.lineNumber,
+      column: pos.column,
+    }
+  }, [])
+
+  /** Cursor-only broadcast (mouse/arrows). Skipped while typing — code-change carries cursor. */
+  const broadcastCursor = useCallback(
+    (lineNumber: number, column: number) => {
+      if (isUserTypingRef.current || isApplyingRemoteRef.current) return
+
+      const activeRoomId = roomIdRef.current
+      const latestUser = userRef.current
+      if (!activeRoomId || !latestUser) return
+
+      if (cursorThrottleRef.current) {
+        clearTimeout(cursorThrottleRef.current)
+      }
+
+      cursorThrottleRef.current = setTimeout(() => {
+        emitCursorChange(activeRoomId, {
+          userId: latestUser.id,
+          name: latestUser.name,
+          color: latestUser.color,
+          lineNumber,
+          column,
+        })
+      }, CURSOR_THROTTLE_MS)
+    },
+    []
+  )
 
   // Socket lifecycle: only reconnect when room or user identity changes
   useEffect(() => {
@@ -84,37 +132,74 @@ export function CodeEditor() {
 
     const socket = initializeSocket()
     socketRef.current = socket
+    const remoteCursors = remoteCursorsRef.current
+    remoteCursors.setLocalUserId(userId)
+    remoteCursors.clear()
 
     const onConnect = () => {
       setIsConnected(true)
       const latestUser = userRef.current
       if (!latestUser) return
+      remoteCursors.setLocalUserId(latestUser.id)
       socket.emit("join-room", { roomId, user: latestUser })
+
+      // Share current caret so late joiners see it (after join settles)
+      setTimeout(() => {
+        const cursor = getCursorPayload()
+        if (cursor && roomIdRef.current === roomId) {
+          emitCursorChange(roomId, cursor)
+        }
+      }, 50)
     }
 
     const onDisconnect = () => {
       setIsConnected(false)
     }
 
-    const onCodeUpdate = ({ code }: { code: string }) => {
+    const onCodeUpdate = ({
+      code,
+      cursor,
+    }: {
+      code: string
+      cursor?: {
+        userId: string
+        name: string
+        color: string
+        lineNumber: number
+        column: number
+      }
+    }) => {
       if (!editorRef.current || isUserTypingRef.current || isApplyingRemoteRef.current) {
+        // Still update remote cursor if we skipped code apply while typing
+        if (cursor && cursor.userId !== userRef.current?.id) {
+          remoteCursors.upsert(cursor)
+        }
         return
       }
 
       const model = editorRef.current.getModel()
-      if (!model || model.getValue() === code) return
+      if (!model) return
 
       const position = editorRef.current.getPosition()
       const selection = editorRef.current.getSelection()
 
-      isApplyingRemoteRef.current = true
-      model.setValue(code)
-      updateRoomCode(code)
-      restoreCursor(editorRef.current, position, selection)
-      // Allow Monaco onChange from setValue to settle before clearing flag
-      queueMicrotask(() => {
-        isApplyingRemoteRef.current = false
-      })
+      if (model.getValue() !== code) {
+        isApplyingRemoteRef.current = true
+        model.setValue(code)
+        updateRoomCode(code)
+        restoreCursor(editorRef.current, position, selection)
+        queueMicrotask(() => {
+          isApplyingRemoteRef.current = false
+          // Apply cursor AFTER document matches sender, then reclamp all
+          if (cursor && cursor.userId !== userRef.current?.id) {
+            remoteCursors.upsert(cursor)
+          }
+          remoteCursors.relayoutAll()
+        })
+      } else if (cursor && cursor.userId !== userRef.current?.id) {
+        remoteCursors.upsert(cursor)
+        remoteCursors.relayoutAll()
+      }
     }
 
     const onLanguageUpdate = ({ language }: { language: string }) => {
@@ -130,6 +215,7 @@ export function CodeEditor() {
       model.setValue(sampleCode)
       updateRoomCode(sampleCode)
       previousLanguageRef.current = language
+      remoteCursors.relayoutAll()
       queueMicrotask(() => {
         isApplyingRemoteRef.current = false
       })
@@ -141,6 +227,10 @@ export function CodeEditor() {
       const latestUser = userRef.current
       if (newUser.id !== latestUser?.id) {
         addToastRef.current(`${newUser.name} joined the room!`, "success")
+        const cursor = getCursorPayload()
+        if (cursor) {
+          emitCursorChange(roomId, cursor)
+        }
       }
     }
 
@@ -149,6 +239,7 @@ export function CodeEditor() {
         (u) => u.id === leftUserId
       )
       removeUserFromRoom(leftUserId)
+      remoteCursors.remove(leftUserId)
       const latestUser = userRef.current
       if (leavingUser && leavingUser.id !== latestUser?.id) {
         addToastRef.current(`${leavingUser.name} left the room`, "info")
@@ -165,8 +256,19 @@ export function CodeEditor() {
       updateUserTyping(typingUserId, isTyping)
     }
 
+    const onCursorUpdate = (payload: {
+      userId: string
+      name: string
+      color: string
+      lineNumber: number
+      column: number
+    }) => {
+      const latestUser = userRef.current
+      if (!payload?.userId || payload.userId === latestUser?.id) return
+      remoteCursors.upsert(payload)
+    }
+
     const onRoomState = (roomState: any) => {
-      // Only apply room-state code when local user is not actively typing
       if (roomState.code && editorRef.current && !isUserTypingRef.current) {
         const model = editorRef.current.getModel()
         if (model && model.getValue() !== roomState.code) {
@@ -175,6 +277,7 @@ export function CodeEditor() {
           isApplyingRemoteRef.current = true
           model.setValue(roomState.code)
           restoreCursor(editorRef.current, position, selection)
+          remoteCursors.relayoutAll()
           queueMicrotask(() => {
             isApplyingRemoteRef.current = false
           })
@@ -185,7 +288,6 @@ export function CodeEditor() {
         updateRoomLanguage(roomState.language)
         previousLanguageRef.current = roomState.language
       }
-      // Merge into existing room so we don't clobber local-only fields unexpectedly
       setCurrentRoom({
         ...(currentRoomRef.current || {}),
         ...roomState,
@@ -200,6 +302,7 @@ export function CodeEditor() {
     socket.on("user-joined", onUserJoined)
     socket.on("user-left", onUserLeft)
     socket.on("user-typing", onUserTyping)
+    socket.on("cursor-update", onCursorUpdate)
     socket.on("room-state", onRoomState)
 
     if (socket.connected) {
@@ -216,13 +319,14 @@ export function CodeEditor() {
       socket.off("user-joined", onUserJoined)
       socket.off("user-left", onUserLeft)
       socket.off("user-typing", onUserTyping)
+      socket.off("cursor-update", onCursorUpdate)
       socket.off("room-state", onRoomState)
-      // Do not disconnect shared socket here if navigating within app;
-      // only disconnect when leaving room (handled below) or room changes.
+      remoteCursors.clear()
       isUserTypingRef.current = false
       if (emitDebounceRef.current) clearTimeout(emitDebounceRef.current)
       if (typingClearRef.current) clearTimeout(typingClearRef.current)
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
+      if (cursorThrottleRef.current) clearTimeout(cursorThrottleRef.current)
     }
   }, [
     roomId,
@@ -234,18 +338,18 @@ export function CodeEditor() {
     addUserToRoom,
     removeUserFromRoom,
     setCurrentRoom,
+    getCursorPayload,
   ])
 
-  // Disconnect when leaving the room entirely
   useEffect(() => {
     if (!roomId && socketRef.current) {
       socketRef.current.disconnect()
       socketRef.current = null
+      remoteCursorsRef.current.clear()
       setIsConnected(false)
     }
   }, [roomId, setIsConnected])
 
-  // Language change from local UI
   const language = currentRoom?.language
   useEffect(() => {
     if (!roomId || !language || !editorRef.current) return
@@ -267,6 +371,7 @@ export function CodeEditor() {
       restoreCursor(editorRef.current, position, null)
     }
     previousLanguageRef.current = language
+    remoteCursorsRef.current.relayoutAll()
     queueMicrotask(() => {
       isApplyingRemoteRef.current = false
     })
@@ -274,6 +379,11 @@ export function CodeEditor() {
 
   const handleEditorDidMount = (editor: any) => {
     editorRef.current = editor
+    remoteCursorsRef.current.attach(editor)
+    if (userRef.current?.id) {
+      remoteCursorsRef.current.setLocalUserId(userRef.current.id)
+    }
+
     const room = currentRoomRef.current
     if (room) {
       const sampleCode =
@@ -285,6 +395,13 @@ export function CodeEditor() {
         isApplyingRemoteRef.current = false
       })
     }
+
+    editor.onDidChangeCursorPosition((e: any) => {
+      if (isApplyingRemoteRef.current) return
+      // While typing, cursor rides with code-change to avoid off-by-one
+      if (isUserTypingRef.current) return
+      broadcastCursor(e.position.lineNumber, e.position.column)
+    })
   }
 
   const handleEditorChange = useCallback(
@@ -301,7 +418,9 @@ export function CodeEditor() {
 
       const activeRoomId = roomIdRef.current
       emitDebounceRef.current = setTimeout(() => {
-        emitCodeChange(activeRoomId, value)
+        // Read cursor AFTER the keystroke so space/enter land on the right column
+        const cursor = getCursorPayload() || undefined
+        emitCodeChange(activeRoomId, value, cursor || undefined)
         if (typingClearRef.current) {
           clearTimeout(typingClearRef.current)
         }
@@ -321,7 +440,7 @@ export function CodeEditor() {
         }, 1500)
       }
     },
-    [updateRoomCode]
+    [updateRoomCode, getCursorPayload]
   )
 
   if (!currentRoom) return null
@@ -333,7 +452,6 @@ export function CodeEditor() {
         defaultLanguage="javascript"
         language={currentRoom.language}
         theme="vs-dark"
-        // Uncontrolled: avoid React value resets that jump cursor to top
         defaultValue={currentRoom.code}
         onChange={handleEditorChange}
         onMount={handleEditorDidMount}

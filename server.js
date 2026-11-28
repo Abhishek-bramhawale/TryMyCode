@@ -283,11 +283,11 @@ async function handleHttp(req, res) {
       )
     })
 
-    socket.on('code-change', ({ roomId, code }) => {
+    socket.on('code-change', ({ roomId, code, cursor }) => {
       const normalizedRoomId = normalizeRoomId(roomId)
       if (rooms.has(normalizedRoomId)) {
         rooms.get(normalizedRoomId).code = code
-        socket.to(normalizedRoomId).emit('code-update', { code })
+        socket.to(normalizedRoomId).emit('code-update', { code, cursor })
       }
     })
 
@@ -310,6 +310,19 @@ async function handleHttp(req, res) {
     socket.on('user-typing', ({ roomId, userId, isTyping }) => {
       const normalizedRoomId = normalizeRoomId(roomId)
       socket.to(normalizedRoomId).emit('user-typing', { userId, isTyping })
+    })
+
+    socket.on('cursor-change', ({ roomId, userId, name, color, lineNumber, column }) => {
+      const normalizedRoomId = normalizeRoomId(roomId)
+      if (!userId || lineNumber == null || column == null) return
+      if (lineNumber < 1 || column < 1) return
+      socket.to(normalizedRoomId).emit('cursor-update', {
+        userId,
+        name,
+        color,
+        lineNumber,
+        column
+      })
     })
 
     socket.on('disconnect', () => {
