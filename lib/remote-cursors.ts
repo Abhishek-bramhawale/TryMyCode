@@ -54,10 +54,8 @@ function createCursorWidget(
   lineNumber: number,
   column: number
 ): CursorWidget {
-  const id = `remote-cursor-${userId}`
+  const id = `remote-cursor-active`
   let intended = { lineNumber, column }
-  let displayName = name
-  let displayColor = color
 
   const root = document.createElement('div')
   root.className = 'remote-cursor'
@@ -81,16 +79,14 @@ function createCursorWidget(
       const clamped = clampPosition(editor, intended.lineNumber, intended.column)
       return {
         position: clamped,
-        preference: [0], // ContentWidgetPositionPreference.EXACT
+        preference: [0],
       }
     },
     setIntended: (nextLine, nextColumn, nextName, nextColor) => {
       intended = { lineNumber: nextLine, column: nextColumn }
-      displayName = nextName
-      displayColor = nextColor
-      label.textContent = displayName
-      label.style.backgroundColor = displayColor
-      root.style.setProperty('--remote-cursor-color', displayColor)
+      label.textContent = nextName
+      label.style.backgroundColor = nextColor
+      root.style.setProperty('--remote-cursor-color', nextColor)
     },
     getIntended: () => ({ ...intended }),
     dispose: () => {
@@ -101,10 +97,17 @@ function createCursorWidget(
   return widget
 }
 
+/**
+ * Shows only ONE remote caret — whoever edited/moved last.
+ * Stale cursors from other users are removed immediately.
+ */
 export class RemoteCursorManager {
   private editor: MonacoEditor | null = null
-  private widgets = new Map<string, CursorWidget>()
+  private widget: CursorWidget | null = null
+  private activeUserId: string | null = null
   private localUserId: string | null = null
+  private hideTimer: ReturnType<typeof setTimeout> | null = null
+  private hideAfterMs = 2500
 
   attach(editor: MonacoEditor) {
     this.editor = editor
@@ -112,8 +115,8 @@ export class RemoteCursorManager {
 
   setLocalUserId(userId: string | null) {
     this.localUserId = userId
-    if (userId) {
-      this.remove(userId)
+    if (userId && this.activeUserId === userId) {
+      this.clear()
     }
   }
 
@@ -121,19 +124,21 @@ export class RemoteCursorManager {
     if (!this.editor) return
     if (!payload.userId || payload.userId === this.localUserId) return
 
-    const existing = this.widgets.get(payload.userId)
-    if (existing) {
-      existing.setIntended(
+    this.activeUserId = payload.userId
+    this.resetHideTimer()
+
+    if (this.widget) {
+      this.widget.setIntended(
         payload.lineNumber,
         payload.column,
         payload.name,
         payload.color || '#3b82f6'
       )
-      this.editor.layoutContentWidget(existing)
+      this.editor.layoutContentWidget(this.widget)
       return
     }
 
-    const widget = createCursorWidget(
+    this.widget = createCursorWidget(
       this.editor,
       payload.userId,
       payload.name,
@@ -141,31 +146,42 @@ export class RemoteCursorManager {
       payload.lineNumber,
       payload.column
     )
-    this.widgets.set(payload.userId, widget)
-    this.editor.addContentWidget(widget)
+    this.editor.addContentWidget(this.widget)
+  }
+
+  /** Local user started editing — hide remote caret so only one cursor feels active. */
+  hideForLocalEdit() {
+    this.clear()
   }
 
   remove(userId: string) {
-    const widget = this.widgets.get(userId)
-    if (!widget) return
-    if (this.editor) {
-      this.editor.removeContentWidget(widget)
+    if (this.activeUserId === userId) {
+      this.clear()
     }
-    widget.dispose()
-    this.widgets.delete(userId)
   }
 
   clear() {
-    for (const [userId] of [...this.widgets]) {
-      this.remove(userId)
+    if (this.hideTimer) {
+      clearTimeout(this.hideTimer)
+      this.hideTimer = null
     }
+    if (this.widget && this.editor) {
+      this.editor.removeContentWidget(this.widget)
+      this.widget.dispose()
+    }
+    this.widget = null
+    this.activeUserId = null
   }
 
-  /** Re-clamp intended positions against the latest document (after code sync). */
   relayoutAll() {
-    if (!this.editor) return
-    for (const widget of this.widgets.values()) {
-      this.editor.layoutContentWidget(widget)
-    }
+    if (!this.editor || !this.widget) return
+    this.editor.layoutContentWidget(this.widget)
+  }
+
+  private resetHideTimer() {
+    if (this.hideTimer) clearTimeout(this.hideTimer)
+    this.hideTimer = setTimeout(() => {
+      this.clear()
+    }, this.hideAfterMs)
   }
 }

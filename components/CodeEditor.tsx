@@ -254,6 +254,10 @@ export function CodeEditor() {
       isTyping: boolean
     }) => {
       updateUserTyping(typingUserId, isTyping)
+      // Remote user stopped typing — drop their caret so it doesn't linger
+      if (!isTyping && typingUserId !== userRef.current?.id) {
+        remoteCursors.remove(typingUserId)
+      }
     }
 
     const onCursorUpdate = (payload: {
@@ -265,6 +269,7 @@ export function CodeEditor() {
     }) => {
       const latestUser = userRef.current
       if (!payload?.userId || payload.userId === latestUser?.id) return
+      // Only the latest active remote editor's caret is shown
       remoteCursors.upsert(payload)
     }
 
@@ -400,6 +405,8 @@ export function CodeEditor() {
       if (isApplyingRemoteRef.current) return
       // While typing, cursor rides with code-change to avoid off-by-one
       if (isUserTypingRef.current) return
+      // Local navigation becomes the "latest" activity — drop stale remote caret
+      remoteCursorsRef.current.hideForLocalEdit()
       broadcastCursor(e.position.lineNumber, e.position.column)
     })
   }
@@ -410,6 +417,8 @@ export function CodeEditor() {
       if (isApplyingRemoteRef.current) return
 
       isUserTypingRef.current = true
+      // You're the latest editor — hide stale remote caret on this side
+      remoteCursorsRef.current.hideForLocalEdit()
       updateRoomCode(value)
 
       if (emitDebounceRef.current) {
