@@ -73,6 +73,8 @@ export default function JoinPage(){
       if (!response.ok){
         if (response.status === 404) {
           addToast("Room not found. Please check the room ID.", "error")
+        } else if (response.status === 503) {
+          addToast("Realtime server is offline. Start it with npm run start:ws", "error")
         } else {
           addToast("Failed to join room. Please try again.", "error")
         }

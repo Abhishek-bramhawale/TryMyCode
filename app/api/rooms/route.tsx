@@ -1,124 +1,96 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateRoomId } from '@/lib/utils'
-import { DEFAULT_CODE_SAMPLES } from '@/lib/constants'
 
-const rooms = new Map()
+function getSocketServerUrl() {
+  return (
+    process.env.SOCKET_SERVER_URL ||
+    process.env.NEXT_PUBLIC_SOCKET_URL ||
+    'http://localhost:3001'
+  ).replace(/\/$/, '')
+}
 
-export async function POST(request: NextRequest) { // new room creation
+async function proxyToSocketServer(
+  path: string,
+  init?: RequestInit
+): Promise<NextResponse> {
+  const base = getSocketServerUrl()
+  const url = `${base}${path}`
+
   try {
-    const { userId, userName, userColor, roomIdOverride } = await request.json()
+    const response = await fetch(url, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers || {}),
+      },
+      cache: 'no-store',
+    })
 
-    if (!userId || !userName) {
-      return NextResponse.json(
-        { error: 'User ID and name are required' },
-        { status: 400 }
-      )
-    }
-
-   const roomId = (roomIdOverride || generateRoomId()).toUpperCase()
-
-    const room = {
-      id: roomId,
-      users: [{ id: userId, name: userName, color: userColor }],
-      code: DEFAULT_CODE_SAMPLES.javascript,
-      language: 'javascript',
-      input: '',
-      output: '',
-      isRunning: false,
-      createdAt: new Date().toISOString()
-    }
-
-    rooms.set(roomId, room)
-
-    return NextResponse.json({ room })
+    const data = await response.json().catch(() => ({}))
+    return NextResponse.json(data, { status: response.status })
   } catch (error) {
-    console.error('Create room error:', error)
+    console.error('Socket server proxy error:', error)
     return NextResponse.json(
-      { error: 'Failed to create room' },
-      { status: 500 }
+      {
+        error:
+          'Realtime server is unavailable. Start it with: node server.js (or npm run start:ws)',
+      },
+      { status: 503 }
     )
   }
 }
 
-export async function GET(request: NextRequest) { //get existing room details
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json()
+    return proxyToSocketServer('/rooms', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  } catch (error) {
+    console.error('Create room error:', error)
+    return NextResponse.json({ error: 'Failed to create room' }, { status: 500 })
+  }
+}
+
+export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
     const roomId = searchParams.get('id')
 
     if (!roomId) {
-      return NextResponse.json(
-        { error: 'Room ID is required' },
-        { status: 400 }
-      )
+      return NextResponse.json({ error: 'Room ID is required' }, { status: 400 })
     }
 
-    const normalizedRoomId = roomId.toUpperCase()
-
-    let room = null
-    const roomEntries = Array.from(rooms.entries())
-    for (const [id, roomData] of roomEntries) {
-      if (id.toUpperCase() === normalizedRoomId){
-        room = roomData
-        break
-      }
-    }
-
-    if (!room) {
-      return NextResponse.json(
-        { error: 'Room not found' },
-        { status: 404 }
-      )
-    }
-
-    return NextResponse.json({ room })
+    return proxyToSocketServer(`/rooms/${encodeURIComponent(roomId.toUpperCase())}`)
   } catch (error) {
     console.error('Get room error:', error)
-    return NextResponse.json(
-      { error: 'Failed to get room' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Failed to get room' }, { status: 500 })
   }
 }
 
-export async function PUT(req: NextRequest){ //update
-   try {
-     const { roomId, ...updates } = await req.json()
+export async function PUT(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const { roomId, ...updates } = body
 
-     if(!roomId){
-       return NextResponse.json({error:"Room ID is required"}, {status:400})
-     }
+    if (!roomId) {
+      return NextResponse.json({ error: 'Room ID is required' }, { status: 400 })
+    }
 
-     const normId = roomId.toUpperCase()
-     
-     let foundRoom=null
-     let foundKey=null
-     const entries = Array.from(rooms.entries())
-     for(const [rid, rdata] of entries){
-        if(rid.toUpperCase()===normId){
-            foundRoom=rdata
-            foundKey=rid
-            break
-        }
-     }
-
-     if(!foundRoom){
-       return NextResponse.json({error:"Room not found"}, {status:404})
-     }
-
-     Object.assign(foundRoom, updates)
-     rooms.set(foundKey, foundRoom)
-
-     return NextResponse.json({room:foundRoom})
-   } catch(err){
-     console.error("err updating room", err)
-     return NextResponse.json({error:"Failed to update room"}, {status:500})
-   }
+    return proxyToSocketServer(`/rooms/${encodeURIComponent(String(roomId).toUpperCase())}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    })
+  } catch (error) {
+    console.error('Update room error:', error)
+    return NextResponse.json({ error: 'Failed to update room' }, { status: 500 })
+  }
 }
 
-
-export async function PATCH(request: NextRequest) { //update ie add nd remove users
+export async function PATCH(request: NextRequest) {
   try {
-    const { roomId, action, user } = await request.json()
+    const body = await request.json()
+    const { roomId, action, user } = body
 
     if (!roomId || !action || !user) {
       return NextResponse.json(
@@ -127,34 +99,10 @@ export async function PATCH(request: NextRequest) { //update ie add nd remove us
       )
     }
 
-
-   const normalizedRoomId = roomId.toUpperCase()
-   let room = null
-     const roomEntries = Array.from(rooms.entries())
-for (const [id, roomData] of roomEntries) {
-  if (id.toUpperCase() === normalizedRoomId) {
-    room = roomData
-    break
-  }
-}
-
-    if (!room) {
-      return NextResponse.json(
-        { error: 'Room not found' },
-        { status: 404 }
-      )
-    }
-
-    if (action === 'add-user') {
-      if (!room.users.find((u: any) => u.id === user.id)) {
-        room.users.push(user)
-      }
-    } else if (action === 'remove-user') {
-      room.users = room.users.filter((u: any) => u.id !== user.id)
-    }
-
-    rooms.set(roomId.toUpperCase(), room)
-    return NextResponse.json({ room })
+    return proxyToSocketServer(`/rooms/${encodeURIComponent(String(roomId).toUpperCase())}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action, user }),
+    })
   } catch (error) {
     console.error('Update room users error:', error)
     return NextResponse.json(
