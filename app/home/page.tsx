@@ -1,116 +1,101 @@
 'use client'
 
-import { useState , useEffect} from "react"
-import { useRouter } from "next/navigation"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { useStore } from "@/store/use-store"
-import { generateUserId } from "@/lib/utils"
-import { USER_COLORS } from "@/lib/constants"
-import { Code, Users, ArrowRight } from "lucide-react"
-import { useToast } from "@/components/toast"
-import {Header} from "@/components/header"
-
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useStore } from '@/store/use-store'
+import { generateRoomId, generateUserId } from '@/lib/utils'
+import { DEFAULT_CODE_SAMPLES, USER_COLORS } from '@/lib/constants'
+import { Code, Users, ArrowRight } from 'lucide-react'
+import { useToast } from '@/components/toast'
+import { Header } from '@/components/header'
+import { createRoomApi, warmupRealtimeServer } from '@/lib/rooms-client'
 
 export default function Home() {
-  const [username, setUsername] = useState("");
-  const [isCreating, setIsCreating] = useState(false);
-  const router = useRouter();
-  const { user, setUser, setCurrentRoom } = useStore();
-  const { addToast } = useToast();
+  const [username, setUsername] = useState('')
+  const [isCreating, setIsCreating] = useState(false)
+  const router = useRouter()
+  const { user, setUser, setCurrentRoom } = useStore()
+  const { addToast } = useToast()
 
-    useEffect(()=>{
-    if (user){
-      setUsername(user.name)
-    }
+  useEffect(() => {
+    if (user) setUsername(user.name)
   }, [user])
 
   useEffect(() => {
-    return () => {
-      setIsCreating(false)
-    }
+    warmupRealtimeServer()
   }, [])
 
-  const handleCreateRoom =async() =>{
+  const handleCreateRoom = async () => {
     if (!username.trim()) {
-      addToast("Please enter your name", "error")
+      addToast('Please enter your name', 'error')
       return
     }
 
     setIsCreating(true)
-    addToast("Creating your coding room...", "info")
 
- try {
-      if (!user) {
-        const randomColor = USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)]
-        const newUser = {
+    const color =
+      user?.color || USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)]
+    const activeUser = user
+      ? user.name === username.trim()
+        ? user
+        : { ...user, name: username.trim() }
+      : {
           id: generateUserId(),
           name: username.trim(),
-          color: randomColor,
+          color,
         }
-        setUser(newUser)
-        addToast(`Welcome ${username.trim()}!`, "success")
-      } else if (user.name !== username.trim()){
-        const updatedUser = { ...user, name: username.trim()}
-        setUser(updatedUser)
-        addToast(`Name updated to ${username.trim()}`, "success")
-      }
 
-      const response = await fetch('/api/rooms',{
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          userId: user?.id || generateUserId(),
-          userName: username.trim(),
-          userColor: user?.color ||USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)]
-        })
-      })
+    setUser(activeUser)
 
-      if (!response.ok) {
-        throw new Error('Failed to create room')
-      }
-
-      const { room } = await response.json()
-      setCurrentRoom(room)
-
-      addToast(`Room ${room.id} created successfully!`, "success")
-
-      router.push(`/room/${room.id}`)
-}catch (error){
-      console.error('Create room error:', error)
-      addToast("Failed to create room. Please try again.", "error")
-      setIsCreating(false) 
+    const roomId = generateRoomId()
+    const room = {
+      id: roomId,
+      users: [activeUser],
+      code: DEFAULT_CODE_SAMPLES.javascript,
+      language: 'javascript',
+      input: '',
+      output: '',
+      isRunning: false,
+      createdAt: new Date().toISOString(),
     }
+
+    setCurrentRoom(room)
+    router.push(`/room/${roomId}`)
+
+    createRoomApi({
+      userId: activeUser.id,
+      userName: activeUser.name,
+      userColor: activeUser.color,
+      roomIdOverride: roomId,
+    }).catch((err) => {
+      console.error('Background create room error:', err)
+    })
   }
 
   const handleJoinRoom = () => {
     if (!username.trim()) {
-      addToast("Please enter your name first", "error")
+      addToast('Please enter your name first', 'error')
       return
     }
 
+    const color =
+      user?.color || USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)]
     if (!user) {
-      const randomColor = USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)]
-      const newUser = {
+      setUser({
         id: generateUserId(),
         name: username.trim(),
-        color: randomColor,
-      }
-      setUser(newUser)
-      addToast(`Welcome ${username.trim()}!`, "success")
+        color,
+      })
     } else if (user.name !== username.trim()) {
-      // Update user name if changed
-      const updatedUser = { ...user, name: username.trim() }
-      setUser(updatedUser)
-      addToast(`Name updated to ${username.trim()}`, "success")
+      setUser({ ...user, name: username.trim() })
     }
 
-    addToast("Redirecting to join room...", "info")
-    router.push("/join")
+    router.push('/join')
   }
 
-
-return (
+  return (
     <div className="min-h-screen bg-gradient-to-br from-background to-muted/20">
       <Header />
       <div className="container mx-auto px-4 py-16">
@@ -122,17 +107,17 @@ return (
               </div>
             </div>
             <h1 className="text-4xl font-bold mb-4">
-              Welcome to{" "}
-              <span className="text-primary">TryMyCode</span>
+              Welcome to <span className="text-primary">TryMyCode</span>
             </h1>
             <p className="text-xl text-muted-foreground mb-8">
-              Realtime collaborative code editing with live compilation and interpretation
+              Realtime collaborative code editing with live compilation and
+              interpretation
             </p>
           </div>
 
           <div className="bg-card border rounded-lg p-8 mb-8">
             <h2 className="text-2xl font-semibold mb-6">Get Started</h2>
-            
+
             <div className="space-y-4 mb-6">
               <Input
                 placeholder="Enter your name"
@@ -141,7 +126,7 @@ return (
                 className="text-center text-lg"
                 disabled={isCreating}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !isCreating) {
+                  if (e.key === 'Enter' && !isCreating) {
                     handleCreateRoom()
                   }
                 }}
@@ -156,18 +141,18 @@ return (
               >
                 {isCreating ? (
                   <>
-                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
-                    Creating Room... wait few seconds
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2" />
+                    Opening room...
                   </>
                 ) : (
                   <>
-                    <Code className="mr-2 h-5 w-5 group-hover: transition-transform duration-200" />
+                    <Code className="mr-2 h-5 w-5" />
                     Create New Room
                     <ArrowRight className="ml-2 h-5 w-5 group-hover:translate-x-1 transition-transform duration-200" />
                   </>
                 )}
               </Button>
-              
+
               <Button
                 variant="outline"
                 className="flex-1 h-12 text-lg group hover:bg-gradient-to-r hover:from-accent hover:to-accent/80"
@@ -193,7 +178,6 @@ return (
             </div>
 
             <div className="bg-card border border-gray-200 rounded-lg p-6 hover:shadow-[0_0_0_3px_rgba(16,185,129,0.5)] transition-shadow duration-300">
-
               <div className="flex justify-center mb-4">
                 <div className="p-3 bg-green-500/10 rounded-full">
                   <Code className="h-6 w-6 text-green-500" />
@@ -201,12 +185,12 @@ return (
               </div>
               <h3 className="font-semibold mb-2">Live Compilation</h3>
               <p className="text-sm text-muted-foreground">
-                Run your code instantly with support for multiple programming languages
+                Run your code instantly with support for multiple programming
+                languages
               </p>
             </div>
 
             <div className="bg-card border border-gray-200 rounded-lg p-6 hover:shadow-[0_0_0_3px_rgba(168,85,247,0.5)] transition-shadow duration-300">
-
               <div className="flex justify-center mb-4">
                 <div className="p-3 bg-purple-500/10 rounded-full">
                   <Users className="h-6 w-6 text-purple-500" />
@@ -214,7 +198,7 @@ return (
               </div>
               <h3 className="font-semibold mb-2">User Presence</h3>
               <p className="text-sm text-muted-foreground">
-                See who's online and what they're working on in realtime libe
+                See who&apos;s online and what they&apos;re working on in realtime
               </p>
             </div>
           </div>
@@ -223,4 +207,3 @@ return (
     </div>
   )
 }
-

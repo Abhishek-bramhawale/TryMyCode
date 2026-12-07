@@ -90,3 +90,28 @@ export function emitCursorChange(
     socket.emit('cursor-change', { roomId, ...payload })
   }
 }
+
+export function emitExecutionStart(
+  roomId: string,
+  payload: { userId: string; userName: string }
+) {
+  const socket = getSocket()
+  if (socket && socket.connected) {
+    socket.emit('execution-start', { roomId, ...payload })
+  }
+}
+
+export function emitExecutionResult(
+  roomId: string,
+  payload: {
+    userId: string
+    userName: string
+    output: string
+    error: string | null
+  }
+) {
+  const socket = getSocket()
+  if (socket && socket.connected) {
+    socket.emit('execution-result', { roomId, ...payload })
+  }
+}

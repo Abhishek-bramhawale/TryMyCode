@@ -325,6 +325,38 @@ async function handleHttp(req, res) {
       })
     })
 
+    socket.on('execution-start', ({ roomId, userId, userName }) => {
+      const normalizedRoomId = normalizeRoomId(roomId)
+      const room = rooms.get(normalizedRoomId)
+      if (!room) return
+      room.isRunning = true
+      socket.to(normalizedRoomId).emit('execution-update', {
+        status: 'running',
+        userId,
+        userName,
+        isRunning: true
+      })
+    })
+
+    socket.on('execution-result', ({ roomId, output, error, userId, userName }) => {
+      const normalizedRoomId = normalizeRoomId(roomId)
+      const room = rooms.get(normalizedRoomId)
+      if (!room) return
+
+      const displayOutput = error ? `Error: ${error}` : (output || '')
+      room.output = displayOutput
+      room.isRunning = false
+
+      socket.to(normalizedRoomId).emit('execution-update', {
+        status: 'done',
+        userId,
+        userName,
+        output: displayOutput,
+        error: error || null,
+        isRunning: false
+      })
+    })
+
     socket.on('disconnect', () => {
       console.log('User disconnected:', socket.id)
 

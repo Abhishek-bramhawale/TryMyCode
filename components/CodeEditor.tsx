@@ -52,6 +52,9 @@ export function CodeEditor() {
   const user = useStore((s) => s.user)
   const updateRoomCode = useStore((s) => s.updateRoomCode)
   const updateRoomLanguage = useStore((s) => s.updateRoomLanguage)
+  const updateRoomInput = useStore((s) => s.updateRoomInput)
+  const updateRoomOutput = useStore((s) => s.updateRoomOutput)
+  const setRoomRunning = useStore((s) => s.setRoomRunning)
   const updateUserTyping = useStore((s) => s.updateUserTyping)
   const addUserToRoom = useStore((s) => s.addUserToRoom)
   const removeUserFromRoom = useStore((s) => s.removeUserFromRoom)
@@ -273,6 +276,44 @@ export function CodeEditor() {
       remoteCursors.upsert(payload)
     }
 
+    const onInputUpdate = ({ input }: { input: string }) => {
+      updateRoomInput(input ?? "")
+    }
+
+    const onExecutionUpdate = (payload: {
+      status: "running" | "done"
+      userId?: string
+      userName?: string
+      output?: string
+      error?: string | null
+      isRunning?: boolean
+    }) => {
+      const latestUser = userRef.current
+      if (payload.userId && payload.userId === latestUser?.id) return
+
+      if (payload.status === "running" || payload.isRunning) {
+        setRoomRunning(true)
+        updateRoomOutput("")
+        if (payload.userName) {
+          addToastRef.current(`${payload.userName} is running code...`, "info")
+        }
+        return
+      }
+
+      setRoomRunning(false)
+      if (typeof payload.output === "string") {
+        updateRoomOutput(payload.output)
+      }
+      if (payload.error) {
+        addToastRef.current(
+          `${payload.userName || "Someone"}'s run finished with an error`,
+          "error"
+        )
+      } else if (payload.userName) {
+        addToastRef.current(`${payload.userName} ran the code`, "success")
+      }
+    }
+
     const onRoomState = (roomState: any) => {
       if (roomState.code && editorRef.current && !isUserTypingRef.current) {
         const model = editorRef.current.getModel()
@@ -293,6 +334,15 @@ export function CodeEditor() {
         updateRoomLanguage(roomState.language)
         previousLanguageRef.current = roomState.language
       }
+      if (typeof roomState.input === "string") {
+        updateRoomInput(roomState.input)
+      }
+      if (typeof roomState.output === "string") {
+        updateRoomOutput(roomState.output)
+      }
+      if (typeof roomState.isRunning === "boolean") {
+        setRoomRunning(roomState.isRunning)
+      }
       setCurrentRoom({
         ...(currentRoomRef.current || {}),
         ...roomState,
@@ -308,6 +358,8 @@ export function CodeEditor() {
     socket.on("user-left", onUserLeft)
     socket.on("user-typing", onUserTyping)
     socket.on("cursor-update", onCursorUpdate)
+    socket.on("input-update", onInputUpdate)
+    socket.on("execution-update", onExecutionUpdate)
     socket.on("room-state", onRoomState)
 
     if (socket.connected) {
@@ -325,6 +377,8 @@ export function CodeEditor() {
       socket.off("user-left", onUserLeft)
       socket.off("user-typing", onUserTyping)
       socket.off("cursor-update", onCursorUpdate)
+      socket.off("input-update", onInputUpdate)
+      socket.off("execution-update", onExecutionUpdate)
       socket.off("room-state", onRoomState)
       remoteCursors.clear()
       isUserTypingRef.current = false
@@ -339,6 +393,9 @@ export function CodeEditor() {
     setIsConnected,
     updateRoomCode,
     updateRoomLanguage,
+    updateRoomInput,
+    updateRoomOutput,
+    setRoomRunning,
     updateUserTyping,
     addUserToRoom,
     removeUserFromRoom,

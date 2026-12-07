@@ -27,14 +27,26 @@ export default function RoomPage(){
 
   useEffect(() =>{
     const initializeRoom = async () => {
-      const roomId = params.id as string
+      const roomId = String(params.id || '').toUpperCase()
 
       if (!hasHydrated) return
       if (!user) { router.push("/"); return }
 
+      const existing = useStore.getState().currentRoom
+      if (
+        existing &&
+        existing.id?.toUpperCase() === roomId &&
+        existing.users?.some((u) => u.id === user.id)
+      ) {
+        setIsLoading(false)
+        setError(null)
+        return
+      }
+
       try{
         setIsLoading(true)
-        const response = await fetch(`/api/rooms?id=${roomId}`)
+        const { getRoomApi, patchRoomUserApi, createRoomApi } = await import('@/lib/rooms-client')
+        const response = await getRoomApi(roomId)
         
         if(response.ok){
           const { room } = await response.json()
@@ -42,15 +54,7 @@ export default function RoomPage(){
           const userInRoom = room.users.find((u: any) => u.id === user.id)
           
           if(!userInRoom){
-            const addUserResponse = await fetch('/api/rooms', {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                roomId: roomId,
-                action: 'add-user',
-                user: user
-              })
-            })
+            const addUserResponse = await patchRoomUserApi(roomId, 'add-user', user)
             
             if(addUserResponse.ok){
               const { room: updatedRoom } = await addUserResponse.json()
@@ -66,16 +70,12 @@ export default function RoomPage(){
             setCurrentRoom(room)
           }
         }else if (response.status === 404){
-          const createResponse = await fetch('/api/rooms',{
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json'},
-            body: JSON.stringify({
+          const createResponse = await createRoomApi({
               userId: user.id,
               userName: user.name,
               userColor: user.color,
               roomIdOverride: roomId
             })
-          })
 
           if(createResponse.ok){
             const { room } = await createResponse.json()

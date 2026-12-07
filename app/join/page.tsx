@@ -10,6 +10,7 @@ import { generateUserId } from "@/lib/utils"
 import { ArrowLeft, Users, ArrowRight, Loader2 } from "lucide-react"
 import { useToast } from "@/components/toast"
 import Link from "next/link"
+import { getRoomApi, warmupRealtimeServer } from "@/lib/rooms-client"
 
 export default function JoinPage(){
   const [roomId, setRoomId] = useState("")
@@ -28,6 +29,10 @@ export default function JoinPage(){
       setShowUsernameInput(true) 
     }
   }, [user])
+
+  useEffect(() => {
+    warmupRealtimeServer()
+  }, [])
 
   const handleJoinRoom = async () =>{
     if (!roomId.trim()) {
@@ -60,16 +65,8 @@ export default function JoinPage(){
       }
 
       const normalizedRoomId = roomId.trim().toUpperCase()
+      const response = await getRoomApi(normalizedRoomId)
 
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 5000) 
-
-      const response = await fetch(`/api/rooms?id=${normalizedRoomId}`,{
-        signal: controller.signal
-      })
-      
-      clearTimeout(timeoutId)
-      
       if (!response.ok){
         if (response.status === 404) {
           addToast("Room not found. Please check the room ID.", "error")
@@ -84,10 +81,6 @@ export default function JoinPage(){
       const { room } = await response.json()
    
       setCurrentRoom(room)
-      
-      addToast(`Successfully joined room ${normalizedRoomId}!`, "success")
-      addToast("Redirecting to room...", "info")
-      
       router.push(`/room/${normalizedRoomId}`)
     } catch (error) {
       console.error('Join room error:', error)
