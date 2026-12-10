@@ -1,52 +1,66 @@
 "use client"
 
-import { useStore} from "@/store/use-store"
-import { Textarea } from "./ui/textarea"
-import {Input } from "./ui/input"
+import { useStore } from "@/store/use-store"
+import { Textarea } from "@/components/ui/textarea"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { emitInputChange } from "@/lib/socket"
+import { cn } from "@/lib/utils"
 
-export function InputOutputPanel(){
-  const {currentRoom, updateRoomInput,updateRoomOutput } =useStore()
+export function InputOutputPanel({ className }: { className?: string }) {
+  const { currentRoom, updateRoomInput, updateRoomOutput } = useStore()
 
-  const handleInputChange =(value: string) =>{
-    if (currentRoom) {
-      updateRoomInput(value)
-      emitInputChange(currentRoom.id, value)
-    }
+  const handleInputChange = (value: string) => {
+    if (!currentRoom) return
+    updateRoomInput(value)
+    emitInputChange(currentRoom.id, value)
   }
 
-  if(!currentRoom)return null
+  if (!currentRoom) return null
 
-  return(
-    <div className="h-full flex">
-      <div className="flex-1 border-r">
-        <div className="p-4 border-b">
-          <h3 className="font-semibold text-sm">Input (stdin)</h3>
+  return (
+    <div className={cn("flex h-full flex-col", className)}>
+      <Tabs defaultValue="output" className="flex h-full flex-col gap-0">
+        <div className="flex items-center justify-between border-b border-border px-3 py-2">
+          <TabsList className="h-8">
+            <TabsTrigger value="input" className="px-3 text-xs">
+              Input
+            </TabsTrigger>
+            <TabsTrigger value="output" className="px-3 text-xs">
+              Output
+            </TabsTrigger>
+          </TabsList>
+          {currentRoom.isRunning && (
+            <span className="text-xs text-muted-foreground">Running…</span>
+          )}
         </div>
-        <div className="p-4">
+
+        <TabsContent
+          value="input"
+          className="mt-0 flex-1 overflow-hidden p-0 data-[state=inactive]:hidden"
+        >
           <Textarea
-            placeholder="Enter input for your program..."
+            placeholder="stdin — enter program input…"
             value={currentRoom.input}
             onChange={(e) => handleInputChange(e.target.value)}
-            className="h-full resize-none font-mono text-sm"
+            className="h-full min-h-[120px] resize-none rounded-none border-0 bg-transparent font-mono text-sm focus-visible:ring-0"
+            aria-label="Program input"
           />
-        </div>
-      </div>
+        </TabsContent>
 
-      <div className="flex-1">
-        <div className="p-4 border-b">
-          <h3 className="font-semibold text-sm">Output (stdout)</h3>
-        </div>
-        <div className="p-4">
+        <TabsContent
+          value="output"
+          className="mt-0 flex-1 overflow-hidden p-0 data-[state=inactive]:hidden"
+        >
           <Textarea
-            placeholder="Output will appear here..."
+            placeholder="stdout will appear here…"
             value={currentRoom.output}
             onChange={(e) => updateRoomOutput(e.target.value)}
-            className="h-full resize-none font-mono text-sm bg-muted"
+            className="h-full min-h-[120px] resize-none rounded-none border-0 bg-transparent font-mono text-sm text-muted-foreground focus-visible:ring-0"
             readOnly
+            aria-label="Program output"
           />
-        </div>
-      </div>
+        </TabsContent>
+      </Tabs>
     </div>
   )
-} 
+}

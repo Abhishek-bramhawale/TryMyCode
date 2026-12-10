@@ -1,7 +1,9 @@
 "use client"
 
 import { useEffect, useRef, useCallback } from "react"
-import Editor from "@monaco-editor/react"
+import Editor, { type Monaco } from "@monaco-editor/react"
+import { useTheme } from "next-themes"
+import type { Socket } from "socket.io-client"
 import { useStore } from "@/store/use-store"
 import { DEFAULT_CODE_SAMPLES } from "@/lib/constants"
 import {
@@ -13,10 +15,81 @@ import {
 import { RemoteCursorManager } from "@/lib/remote-cursors"
 import { useToast } from "@/components/toast"
 
+const MONACO_DARK = "trymycode-dark"
+const MONACO_LIGHT = "trymycode-light"
+
+function registerMonacoThemes(monaco: Monaco) {
+  monaco.editor.defineTheme(MONACO_DARK, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [
+      { token: "comment", foreground: "52525b", fontStyle: "italic" },
+      { token: "string", foreground: "a1a1aa" },
+      { token: "keyword", foreground: "e4e4e7" },
+      { token: "number", foreground: "a1a1aa" },
+      { token: "type", foreground: "d4d4d8" },
+    ],
+    colors: {
+      "editor.background": "#000000",
+      "editor.foreground": "#e4e4e7",
+      "editor.lineHighlightBackground": "#0a0a0a",
+      "editor.selectionBackground": "#27272a",
+      "editor.inactiveSelectionBackground": "#18181b",
+      "editorCursor.foreground": "#ffffff",
+      "editorWhitespace.foreground": "#27272a",
+      "editorLineNumber.foreground": "#3f3f46",
+      "editorLineNumber.activeForeground": "#a1a1aa",
+      "editorIndentGuide.background": "#18181b",
+      "editorIndentGuide.activeBackground": "#27272a",
+      "editorWidget.background": "#0a0a0a",
+      "editorWidget.border": "#27272a",
+      "editorSuggestWidget.background": "#0a0a0a",
+      "editorSuggestWidget.border": "#27272a",
+      "scrollbarSlider.background": "#27272a66",
+      "scrollbarSlider.hoverBackground": "#3f3f4688",
+      "scrollbarSlider.activeBackground": "#52525baa",
+    },
+  })
+
+  monaco.editor.defineTheme(MONACO_LIGHT, {
+    base: "vs",
+    inherit: true,
+    rules: [
+      { token: "comment", foreground: "71717a", fontStyle: "italic" },
+      { token: "string", foreground: "52525b" },
+      { token: "keyword", foreground: "18181b" },
+      { token: "number", foreground: "52525b" },
+      { token: "type", foreground: "3f3f46" },
+    ],
+    colors: {
+      "editor.background": "#ffffff",
+      "editor.foreground": "#18181b",
+      "editor.lineHighlightBackground": "#fafafa",
+      "editor.selectionBackground": "#e4e4e7",
+      "editor.inactiveSelectionBackground": "#f4f4f5",
+      "editorCursor.foreground": "#09090b",
+      "editorWhitespace.foreground": "#e4e4e7",
+      "editorLineNumber.foreground": "#a1a1aa",
+      "editorLineNumber.activeForeground": "#52525b",
+      "editorIndentGuide.background": "#f4f4f5",
+      "editorIndentGuide.activeBackground": "#e4e4e7",
+      "editorWidget.background": "#ffffff",
+      "editorWidget.border": "#e4e4e7",
+      "editorSuggestWidget.background": "#ffffff",
+      "editorSuggestWidget.border": "#e4e4e7",
+      "scrollbarSlider.background": "#a1a1aa44",
+      "scrollbarSlider.hoverBackground": "#71717a66",
+      "scrollbarSlider.activeBackground": "#52525b88",
+    },
+  })
+}
+
 const EMIT_DEBOUNCE_MS = 80
 const TYPING_CLEAR_MS = 180
 const CURSOR_THROTTLE_MS = 40
 
+/* Monaco editor instance typings are loose across @monaco-editor/react versions */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 function restoreCursor(editor: any, position: any, selection: any) {
   const model = editor.getModel()
   if (!model) return
@@ -61,13 +134,16 @@ export function CodeEditor() {
   const setCurrentRoom = useStore((s) => s.setCurrentRoom)
   const setIsConnected = useStore((s) => s.setIsConnected)
   const { addToast } = useToast()
+  const { resolvedTheme } = useTheme()
+  const monacoTheme =
+    resolvedTheme === "light" ? MONACO_LIGHT : MONACO_DARK
 
   const editorRef = useRef<any>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const emitDebounceRef = useRef<NodeJS.Timeout | null>(null)
   const typingClearRef = useRef<NodeJS.Timeout | null>(null)
   const cursorThrottleRef = useRef<NodeJS.Timeout | null>(null)
-  const socketRef = useRef<any>(null)
+  const socketRef = useRef<Socket | null>(null)
   const isUserTypingRef = useRef(false)
   const isApplyingRemoteRef = useRef(false)
   const previousLanguageRef = useRef<string | null>(null)
@@ -225,7 +301,11 @@ export function CodeEditor() {
       emitCodeChange(roomId, sampleCode)
     }
 
-    const onUserJoined = ({ user: newUser }: { user: any }) => {
+    const onUserJoined = ({
+      user: newUser,
+    }: {
+      user: { id: string; name: string; color: string }
+    }) => {
       addUserToRoom(newUser)
       const latestUser = userRef.current
       if (newUser.id !== latestUser?.id) {
@@ -314,7 +394,15 @@ export function CodeEditor() {
       }
     }
 
-    const onRoomState = (roomState: any) => {
+    const onRoomState = (roomState: {
+      id?: string
+      code?: string
+      language?: string
+      input?: string
+      output?: string
+      isRunning?: boolean
+      users?: { id: string; name: string; color: string }[]
+    }) => {
       if (roomState.code && editorRef.current && !isUserTypingRef.current) {
         const model = editorRef.current.getModel()
         if (model && model.getValue() !== roomState.code) {
@@ -343,10 +431,17 @@ export function CodeEditor() {
       if (typeof roomState.isRunning === "boolean") {
         setRoomRunning(roomState.isRunning)
       }
+      const prev = currentRoomRef.current
       setCurrentRoom({
-        ...(currentRoomRef.current || {}),
-        ...roomState,
         id: roomState.id || roomId,
+        users: roomState.users ?? prev?.users ?? [],
+        code: roomState.code ?? prev?.code ?? "",
+        language: roomState.language ?? prev?.language ?? "javascript",
+        input: roomState.input ?? prev?.input ?? "",
+        output: roomState.output ?? prev?.output ?? "",
+        isRunning: roomState.isRunning ?? prev?.isRunning ?? false,
+        name: prev?.name,
+        createdAt: prev?.createdAt,
       })
     }
 
@@ -439,8 +534,16 @@ export function CodeEditor() {
     })
   }, [language, roomId, updateRoomCode])
 
-  const handleEditorDidMount = (editor: any) => {
+  const handleBeforeMount = (monaco: Monaco) => {
+    registerMonacoThemes(monaco)
+  }
+
+  const handleEditorDidMount = (editor: any, monaco: Monaco) => {
     editorRef.current = editor
+    registerMonacoThemes(monaco)
+    monaco.editor.setTheme(
+      resolvedTheme === "light" ? MONACO_LIGHT : MONACO_DARK
+    )
     remoteCursorsRef.current.attach(editor)
     if (userRef.current?.id) {
       remoteCursorsRef.current.setLocalUserId(userRef.current.id)
@@ -458,7 +561,7 @@ export function CodeEditor() {
       })
     }
 
-    editor.onDidChangeCursorPosition((e: any) => {
+    editor.onDidChangeCursorPosition((e: { position: { lineNumber: number; column: number } }) => {
       if (isApplyingRemoteRef.current) return
       // While typing, cursor rides with code-change to avoid off-by-one
       if (isUserTypingRef.current) return
@@ -509,34 +612,47 @@ export function CodeEditor() {
     [updateRoomCode, getCursorPayload]
   )
 
+  useEffect(() => {
+    if (!editorRef.current) return
+    // Theme name is applied via Editor `theme` prop; force layout refresh
+    try {
+      editorRef.current.updateOptions?.({})
+    } catch {
+      /* ignore */
+    }
+  }, [monacoTheme])
+
   if (!currentRoom) return null
 
   return (
-    <div className="h-full">
+    <div className="h-full bg-background">
       <Editor
         height="100%"
         defaultLanguage="javascript"
         language={currentRoom.language}
-        theme="vs-dark"
+        theme={monacoTheme}
         defaultValue={currentRoom.code}
+        beforeMount={handleBeforeMount}
         onChange={handleEditorChange}
         onMount={handleEditorDidMount}
         options={{
           minimap: { enabled: false },
           fontSize: 14,
+          fontFamily: "var(--font-geist-mono), ui-monospace, monospace",
           lineNumbers: "on",
           roundedSelection: false,
           scrollBeyondLastLine: false,
           readOnly: false,
           automaticLayout: true,
           wordWrap: "on",
+          padding: { top: 16, bottom: 16 },
           suggestOnTriggerCharacters: true,
           acceptSuggestionOnEnter: "on",
           tabCompletion: "on",
           wordBasedSuggestions: "allDocuments",
           renderWhitespace: "none",
           renderControlCharacters: false,
-          renderLineHighlight: "none",
+          renderLineHighlight: "line",
           cursorBlinking: "smooth",
           cursorSmoothCaretAnimation: "on",
           smoothScrolling: true,

@@ -1,24 +1,32 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useStore } from "@/store/use-store"
 import { Play, Loader2 } from "lucide-react"
-import { useToast } from "@/components/toast"
+import { toast } from "sonner"
 import { emitExecutionResult, emitExecutionStart } from "@/lib/socket"
+import { Kbd } from "@/components/ui/kbd"
+import { cn } from "@/lib/utils"
 
-export function RunCodeButton() {
+export function RunCodeButton({
+  className,
+  showShortcut = true,
+}: {
+  className?: string
+  showShortcut?: boolean
+}) {
   const { currentRoom, user, updateRoomOutput, setRoomRunning } = useStore()
   const [isRunning, setIsRunning] = useState(false)
-  const { addToast } = useToast()
 
-  const handleRunCode = async () => {
+  const handleRunCode = useCallback(async () => {
     if (!currentRoom || !user) return
+    if (isRunning || currentRoom.isRunning || !currentRoom.code) return
 
     setIsRunning(true)
     setRoomRunning(true)
     updateRoomOutput("")
-    addToast("Executing your code...", "info")
+    toast.message("Executing…")
 
     emitExecutionStart(currentRoom.id, {
       userId: user.id,
@@ -46,10 +54,10 @@ export function RunCodeButton() {
 
       if (error) {
         updateRoomOutput(`Error: ${error}`)
-        addToast(`Execution failed: ${error}`, "error")
+        toast.error(`Execution failed: ${error}`)
       } else {
         updateRoomOutput(output)
-        addToast("Code executed successfully!", "success")
+        toast.success("Code executed")
       }
 
       emitExecutionResult(currentRoom.id, {
@@ -63,7 +71,7 @@ export function RunCodeButton() {
       const failMsg =
         "Error: Failed to execute code. Please check your code and try again."
       updateRoomOutput(failMsg)
-      addToast("Failed to execute code. Please try again.", "error")
+      toast.error("Failed to execute code")
       emitExecutionResult(currentRoom.id, {
         userId: user.id,
         userName: user.name,
@@ -74,22 +82,39 @@ export function RunCodeButton() {
       setIsRunning(false)
       setRoomRunning(false)
     }
-  }
+  }, [currentRoom, user, isRunning, setRoomRunning, updateRoomOutput])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault()
+        handleRunCode()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [handleRunCode])
+
+  const busy = isRunning || !!currentRoom?.isRunning
 
   return (
     <Button
       onClick={handleRunCode}
-      disabled={isRunning || currentRoom?.isRunning || !currentRoom?.code}
-      className="flex items-center space-x-2 group hover:bg-gradient-to-r hover:from-green-600 hover:to-green-500 hover:shadow-lg hover:shadow-green-500/25"
+      disabled={busy || !currentRoom?.code}
+      className={cn("gap-2", className)}
+      aria-label={busy ? "Running code" : "Run code"}
     >
-      {isRunning || currentRoom?.isRunning ? (
+      {busy ? (
         <Loader2 className="h-4 w-4 animate-spin" />
       ) : (
-        <Play className="h-4 w-4 group-hover:scale-110 transition-transform duration-200" />
+        <Play className="h-4 w-4" strokeWidth={1.75} />
       )}
-      <span className="group-hover:translate-x-0.5 transition-transform duration-200">
-        {isRunning || currentRoom?.isRunning ? "Running..." : "Run Code"}
-      </span>
+      <span>{busy ? "Running…" : "Run"}</span>
+      {showShortcut && !busy && (
+        <Kbd className="ml-1 hidden border-primary-foreground/20 bg-transparent text-primary-foreground/70 sm:inline-flex">
+          ⌘↵
+        </Kbd>
+      )}
     </Button>
   )
 }

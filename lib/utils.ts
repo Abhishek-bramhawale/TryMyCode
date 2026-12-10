@@ -58,7 +58,7 @@ function executeCodeFallback(
     setTimeout(() =>{
       try {
         let output = ""
-        let error = null
+        const error = null
 
         if (language === "javascript"){
           const consoleLogMatches = sourceCode.match(/console\.log\([^)]*\)/g)
@@ -168,7 +168,8 @@ export async function executeCode(sourceCode:string, language: SupportedLanguage
       }
 
       const { token } = await createResponse.json()
-      let result, attempts=0, maxAttempts=30
+      let result, attempts=0
+      const maxAttempts=30
 
       while(attempts<maxAttempts){
          await new Promise(r=>setTimeout(r,1000))

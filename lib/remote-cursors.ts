@@ -6,6 +6,7 @@ export type RemoteCursorPayload = {
   column: number
 }
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 type MonacoEditor = {
   addContentWidget: (widget: any) => void
   layoutContentWidget: (widget: any) => void
